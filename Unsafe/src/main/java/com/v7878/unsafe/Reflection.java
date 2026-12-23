@@ -1,6 +1,5 @@
 package com.v7878.unsafe;
 
-import static com.v7878.unsafe.AndroidUnsafe.ARRAY_INT_BASE_OFFSET;
 import static com.v7878.unsafe.AndroidUnsafe.IS64BIT;
 import static com.v7878.unsafe.AndroidUnsafe.allocateInstance;
 import static com.v7878.unsafe.AndroidUnsafe.getIntN;
@@ -13,6 +12,7 @@ import static com.v7878.unsafe.AndroidUnsafe.putLongO;
 import static com.v7878.unsafe.AndroidUnsafe.putObject;
 import static com.v7878.unsafe.AndroidUnsafe.throwException;
 import static com.v7878.unsafe.ArtFieldUtils.IS_18B2;
+import static com.v7878.unsafe.ArtFieldUtils.getFieldFlags;
 import static com.v7878.unsafe.ArtVersion.A10;
 import static com.v7878.unsafe.ArtVersion.A11;
 import static com.v7878.unsafe.ArtVersion.A12;
@@ -53,52 +53,6 @@ import java.util.stream.Stream;
 
 @ApiSensitive
 public class Reflection {
-    @DangerLevel(DangerLevel.RAW_OFFSET)
-    private static class Field_17x {
-        public static Field newInstance(Class<?> declaring_class, Class<?> type,
-                                        int access_flags, int art_field_index, int offset) {
-            var f = allocateInstance(Field.class);
-
-            setAccessible(f, true);
-            putObject(f, 12, declaring_class);
-            putObject(f, 16, type);
-            putIntO(f, 20, access_flags);
-            putIntO(f, 24, art_field_index);
-            putIntO(f, 28, offset);
-
-            return f;
-        }
-
-        public static Field createFromArtField(Class<?> declaring_class, long art_field) {
-            var fields_ = Class_16p1_17p2.getFields(declaring_class);
-            assert fields_ != 0;
-            var long_index = (art_field - fields_ - ART_FIELD_PADDING) / ART_FIELD_SIZE;
-            var index = Math.toIntExact(long_index);
-
-            var access_flags = getIntN(art_field + (IS_18B2 ? 0 : 4));
-            int dex_idx;
-            if (ART_INDEX >= A17p2) {
-                int first_field_idx = getIntO(declaring_class, 80);
-                dex_idx = first_field_idx + index;
-            } else {
-                dex_idx = getIntN(art_field + 8);
-            }
-            var offset = getIntN(art_field + (IS_18B2 ? 4 : 12));
-
-            var dexfile = DexFileUtils.getDexFileStruct(declaring_class);
-            var fid = NanoDexParser.getFieldId(dexfile, dex_idx);
-
-            var loader = declaring_class.getClassLoader();
-            Class<?> type;
-            try {
-                type = ClassUtils.forType(fid.getType(), loader);
-            } catch (Throwable e) {
-                throw new NoClassDefFoundError(e.getMessage());
-            }
-            return newInstance(declaring_class, type, access_flags, index, offset);
-        }
-    }
-
     private static class Class_16p1_17p2 {
         private static final long FIELDS_OFFSET = instanceFieldOffset(Class.class, "fields");
 
@@ -109,18 +63,32 @@ public class Reflection {
         }
     }
 
+    private static class Class_17p2 {
+        private static final long FIRST_FIELD_IDX_OFFSET =
+                instanceFieldOffset(Class.class, "firstFieldIdx");
+
+        public static int getFirstFieldIdx(Class<?> clazz) {
+            return getIntO(clazz, FIRST_FIELD_IDX_OFFSET);
+        }
+    }
+
+    private static final int ART_FIELD_DEX_IDX_OFFSET = 8;
+
+    private static class JniFieldIds {
+        static final boolean CHANGED;
+
+        static {
+            Field sample = getDeclaredField(Integer.class, "MAX_VALUE");
+            CHANGED = JNIUtils.FromReflectedField(sample) != getArtField(sample);
+        }
+    }
+
     @DangerLevel(DangerLevel.RAW_OFFSET)
     private static class _MethodHandle {
         @AlwaysInline
         public static void setArt(MethodHandle mh, long art) {
             Objects.requireNonNull(mh);
             putLongO(mh, 24, art);
-        }
-
-        @AlwaysInline
-        public static void setKind(MethodHandle mh, int kind) {
-            Objects.requireNonNull(mh);
-            putIntO(mh, 20, kind);
         }
     }
 
@@ -197,31 +165,27 @@ public class Reflection {
     }
 
     public static Field toField(Class<?> declaring_class, long art_field) {
-        if (ART_INDEX >= A17) {
-            return Field_17x.createFromArtField(declaring_class, art_field);
+        long fid = JniFieldIds.CHANGED
+                ? getFieldIdAddress(declaring_class, art_field)
+                : art_field;
+        Field field = JNIUtils.ToReflectedField(
+                fid, (getFieldFlags(art_field) & Modifier.STATIC) != 0);
+        setAccessible(field, true);
+        return field;
+    }
+
+    private static long getFieldIdAddress(Class<?> declaring_class, long art_field) {
+        int dex_idx;
+        if (ART_INDEX >= A17p2) {
+            int index = Math.toIntExact(
+                    (art_field - Class_16p1_17p2.getFields(declaring_class) - ART_FIELD_PADDING)
+                            / ART_FIELD_SIZE);
+            dex_idx = Class_17p2.getFirstFieldIdx(declaring_class) + index;
+        } else {
+            dex_idx = getIntN(art_field + ART_FIELD_DEX_IDX_OFFSET);
         }
-        MethodHandle impl = allocateInstance(Holder.MH_IMPL);
-        _MethodHandle.setArt(impl, art_field);
-        _MethodHandle.setKind(impl, Integer.MAX_VALUE);
-        Field tmp = MethodHandles.reflectAs(Field.class, impl);
-        setAccessible(tmp, true);
-        return tmp;
-    }
-
-    private static Object rawIntToObject(int obj) {
-        int[] arr = new int[1];
-        arr[0] = obj;
-        return getObject(arr, ARRAY_INT_BASE_OFFSET);
-    }
-
-    @DangerLevel(DangerLevel.MAX)
-    public static Field toField(long art_field) {
-        if (IS_18B2)
-            throw new RuntimeException("toField(long) is not supported for Android 18 Beta2+, use toField(Class<?>, long) instead.");
-
-        // TODO: This is a terrible hack
-        var declaring_class = (Class<?>) rawIntToObject(getIntN(art_field));
-        return toField(declaring_class, art_field);
+        return NanoDexParser.getFieldIdAddress(
+                DexFileUtils.getDexFileStruct(declaring_class), dex_idx);
     }
 
     public static Field[] getDeclaredInstanceFields(Class<?> clazz) {

@@ -77,10 +77,14 @@ public final class NanoDexParser {
         return TypeId.of(getString(dexfile, string_id));
     }
 
-    public static FieldId getFieldId(long dexfile, int index) {
+    public static long getFieldIdAddress(long dexfile, int index) {
         if (dexfile == 0) throw new NullPointerException();
         var field_ids = AndroidUnsafe.getWordN(dexfile + DEX_FIELDS_OFFSET);
-        var field_id = field_ids + ((long) index * FIELD_ID_SIZE);
+        return field_ids + ((long) index * FIELD_ID_SIZE);
+    }
+
+    public static FieldId getFieldId(long dexfile, int index) {
+        var field_id = getFieldIdAddress(dexfile, index);
 
         var class_idx = AndroidUnsafe.getShortN(field_id) & 0xffff;
         var type_idx = AndroidUnsafe.getShortN(field_id + 2) & 0xffff;

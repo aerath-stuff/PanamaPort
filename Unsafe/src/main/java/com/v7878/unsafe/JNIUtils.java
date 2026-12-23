@@ -613,7 +613,11 @@ public class JNIUtils {
     }
 
     public static Field ToReflectedField(long fid) {
-        return (Field) Native.INSTANCE.ToReflectedField(fid, /*unused*/ false);
+        return ToReflectedField(fid, false);
+    }
+
+    public static Field ToReflectedField(long fid, boolean is_static) {
+        return (Field) Native.INSTANCE.ToReflectedField(fid, is_static);
     }
 
     public static long ToArtField(long mid) {
