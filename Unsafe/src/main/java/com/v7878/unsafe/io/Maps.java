@@ -2,12 +2,9 @@ package com.v7878.unsafe.io;
 
 import static com.v7878.unsafe.Utils.shouldNotHappen;
 
-import android.os.Build;
-
 import java.io.BufferedReader;
 import java.io.IOException;
 import java.io.InputStreamReader;
-import java.math.BigInteger;
 import java.nio.charset.CharsetDecoder;
 import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
@@ -22,33 +19,15 @@ public class Maps {
             .onMalformedInput(CodingErrorAction.REPLACE)
             .onUnmappableCharacter(CodingErrorAction.REPLACE);
 
-    public record MMapEntry(BigInteger start, BigInteger end, String perms,
-                            BigInteger offset, int dev_major, int dev_minor,
-                            BigInteger inode, String path) {
-        public long getStart() {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    ? start.longValueExact()
-                    : start.longValue();
-        }
+    private static final Pattern MAP_ENTRY_REGEX = Pattern.compile(
+            "^([0-9a-fA-F]{1,16})-([0-9a-fA-F]{1,16}) +([rwxps-]{4}) +"
+                    + "([0-9a-fA-F]{1,16}) +([0-9a-fA-F]{1,8}):([0-9a-fA-F]{1,8}) +"
+                    + "([0-9a-fA-F]{1,16})(?: +(.*))?$",
+            Pattern.DOTALL);
 
-        public long getEnd() {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    ? end.longValueExact()
-                    : end.longValue();
-        }
-
-        public long getOffset() {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    ? offset.longValueExact()
-                    : offset.longValue();
-        }
-
-        public long getInode() {
-            return Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
-                    ? inode.longValueExact()
-                    : inode.longValue();
-        }
-    }
+    public record MMapEntry(long start, long end, String perms,
+                            long offset, int dev_major, int dev_minor,
+                            long inode, String path) {}
 
     public static Stream<MMapEntry> maps(String pid) {
         var file = Paths.get((String.format("/proc/%s/maps", pid)));
@@ -64,36 +43,7 @@ public class Maps {
                 } catch (IOException e) {
                     throw shouldNotHappen(e);
                 }
-            }).map(line -> {
-                var parts = line.split(" ", 6);
-                assert parts.length >= 5;
-
-                var range = parts[0].split("-");
-                BigInteger start = new BigInteger(range[0], 16);
-                BigInteger end = new BigInteger(range[1], 16);
-
-                String parms = parts[1];
-
-                BigInteger offset = new BigInteger(parts[2], 16);
-
-                var dev = parts[3].split(":");
-                int devMajor = Integer.parseUnsignedInt(dev[0], 16);
-                int devMinor = Integer.parseUnsignedInt(dev[1], 16);
-
-                BigInteger inode = new BigInteger(parts[4], 16);
-
-                String path;
-                if (parts.length < 6) {
-                    path = null;
-                } else {
-                    path = parts[5].trim();
-                    if (path.isEmpty()) {
-                        path = null;
-                    }
-                }
-
-                return new MMapEntry(start, end, parms, offset, devMajor, devMinor, inode, path);
-            });
+            }).map(Maps::parseEntry);
         } catch (IOException e) {
             throw shouldNotHappen(e);
         }
@@ -112,5 +62,31 @@ public class Maps {
         try (var maps = maps("self")) {
             return maps.filter(test).findFirst().orElse(null);
         }
+    }
+
+    private static MMapEntry parseEntry(String line) {
+        var matcher = MAP_ENTRY_REGEX.matcher(line);
+        if (!matcher.matches()) {
+            return null;
+        }
+
+        String path = matcher.group(8);
+        if (path != null) {
+            path = path.trim();
+            if (path.isEmpty()) {
+                path = null;
+            }
+        }
+
+        // noinspection DataFlowIssue
+        return new MMapEntry(
+                Long.parseUnsignedLong(matcher.group(1), 16),
+                Long.parseUnsignedLong(matcher.group(2), 16),
+                matcher.group(3),
+                Long.parseUnsignedLong(matcher.group(4), 16),
+                Integer.parseUnsignedInt(matcher.group(5), 16),
+                Integer.parseUnsignedInt(matcher.group(6), 16),
+                Long.parseUnsignedLong(matcher.group(7), 16),
+                path);
     }
 }
