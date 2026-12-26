@@ -10,6 +10,7 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Paths;
+import java.util.Objects;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import java.util.stream.Stream;
@@ -43,7 +44,7 @@ public class Maps {
                 } catch (IOException e) {
                     throw shouldNotHappen(e);
                 }
-            }).map(Maps::parseEntry);
+            }).map(Maps::parseEntry).filter(Objects::nonNull);
         } catch (IOException e) {
             throw shouldNotHappen(e);
         }
